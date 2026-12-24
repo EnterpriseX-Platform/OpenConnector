@@ -1,0 +1,16 @@
+[package]
+name = "connect-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Grant model and read authorization: intersection, field/row constraints, fail-closed."
+
+[dependencies]
+connect-contracts.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+connect-adapter-mock = { workspace = true }
+connect-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }

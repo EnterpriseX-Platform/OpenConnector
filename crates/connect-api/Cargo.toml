@@ -1,0 +1,35 @@
+[package]
+name = "connect-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HTTP/JSON API for EnterpriseX Connect (Axum), plus a loopback-only demo server."
+
+[[bin]]
+name = "connect-demo"
+path = "src/main.rs"
+
+[dependencies]
+connect-contracts.workspace = true
+connect-sdk.workspace = true
+connect-policy.workspace = true
+connect-runtime.workspace = true
+connect-adapter-mock.workspace = true
+connect-adapter-sql.workspace = true
+connect-driver-postgres = { workspace = true, optional = true }
+connect-driver-sqlserver = { workspace = true, optional = true }
+connect-driver-oracle = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+# Database drivers the demo can use with `CONNECT_DEMO_SQL`. None by default,
+# so the plain demo builds without any database client code.
+postgres = ["dep:connect-driver-postgres"]
+sqlserver = ["dep:connect-driver-sqlserver"]
+oracle = ["dep:connect-driver-oracle"]
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

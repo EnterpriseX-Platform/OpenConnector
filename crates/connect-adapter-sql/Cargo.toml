@@ -1,0 +1,19 @@
+[package]
+name = "connect-adapter-sql"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Driver-agnostic read-only SQL view connector: compiles approved capabilities to parameterized SELECTs for PostgreSQL, SQL Server and Oracle."
+
+[dependencies]
+connect-contracts.workspace = true
+connect-sdk.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+connect-runtime.workspace = true
+connect-policy.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }

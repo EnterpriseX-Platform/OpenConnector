@@ -1,0 +1,21 @@
+{
+  "connector_id": "mock.erp",
+  "version": "1.0.0",
+  "sdk_api": "1",
+  "authentication": ["service_account"],
+  "capabilities": [{
+    "id": "invoices.read",
+    "version": "1",
+    "kind": "read",
+    "entity": "Invoice",
+    "key_fields": ["invoice_id"],
+    "fields": {
+      "invoice_id": "string", "amount": "decimal", "currency": "string",
+      "payment_status": "string", "due_date": "date"
+    },
+    "filters": ["eq", "in", "range", "and", "or"],
+    "max_page_size": 500,
+    "required_scope": "finance.invoice.read",
+    "risk": "read"
+  }]
+}

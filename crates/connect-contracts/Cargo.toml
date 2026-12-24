@@ -1,0 +1,11 @@
+[package]
+name = "connect-contracts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wire contracts for EnterpriseX Connect: read API, filter AST, errors, manifests."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

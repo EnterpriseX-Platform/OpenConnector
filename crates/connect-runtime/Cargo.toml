@@ -1,0 +1,19 @@
+[package]
+name = "connect-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Admission, enforcement and adapter hosting, with extension traits for authentication, policy, secrets, audit and the connection registry."
+
+[dependencies]
+connect-contracts.workspace = true
+connect-sdk.workspace = true
+connect-policy.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+connect-adapter-mock.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }

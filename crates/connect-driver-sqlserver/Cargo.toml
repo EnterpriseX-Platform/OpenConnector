@@ -1,0 +1,23 @@
+[package]
+name = "connect-driver-sqlserver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SQL Server driver for the SQL view connector: encrypted by default, rolled-back transactions, client-enforced timeouts."
+
+[dependencies]
+connect-adapter-sql.workspace = true
+connect-contracts.workspace = true
+connect-sdk.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "net", "sync"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures-util = "0.3"
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls"] }
+
+[dev-dependencies]
+connect-policy.workspace = true
+connect-runtime.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }

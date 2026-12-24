@@ -1,0 +1,1542 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "EnterpriseX Connect API",
+    "version": "0.1.0",
+    "summary": "Phase 1: governed, read-only access to source systems.",
+    "description": "Typed, bounded reads through approved capabilities. This is the **Phase 1 read-only** surface: there are no write, event or action endpoints.\n\n**Guarantees**\n- **Tenant and caller come from the credential**, never from the body or a header. A body that includes `tenant`, `tenant_id` or `subject` is rejected.\n- **Fail closed.** A stale or unreachable policy, a non-active connection, a missing grant or scope, or a grant that changed while the read was in flight all deny. A source error or timeout is an error, never an empty result.\n- **Field-level authorization.** Fields in `select`, `filter` and `sort` are each checked against the caller's grant. A hidden field and a nonexistent field produce the same response.\n- **Hidden resources look absent.** Other tenants' connections, ungranted capabilities and ungranted entities return the same `404` as missing ones.\n- **No payload at rest.** Audit records hold identities, revisions, outcome and counts, never row or filter values.\n- **Bounded.** Default 100 rows per page (max 500), 2 MiB response, 2 s source deadline, 64 KiB request body.\n\nResponses are never cacheable (`Cache-Control: no-store`).",
+    "x-status": "Draft. Licence and packaging are under review; no licence is declared here."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "Local demo server (`connect-demo`, loopback only, demo credential)."
+    }
+  ],
+  "tags": [
+    {
+      "name": "Read API"
+    },
+    {
+      "name": "Operations"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "liveness",
+        "summary": "Liveness probe",
+        "tags": [
+          "Operations"
+        ],
+        "security": [],
+        "description": "Unauthenticated. Reports only that the process is up; never reveals connection or source state.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Liveness"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "openapiDocument",
+        "summary": "This document",
+        "tags": [
+          "Operations"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/read": {
+      "post": {
+        "operationId": "read",
+        "summary": "Read records through an approved capability",
+        "description": "Executes one bounded, typed read against one connection and capability. Results are delivered directly to the caller; nothing is stored. Page with `next_cursor`. If the grant lowers the page size, the page is smaller than `limit` and a cursor is returned.",
+        "tags": [
+          "Read API"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadRequest"
+              },
+              "example": {
+                "connection_id": "erp-finance",
+                "capability": "invoices.read",
+                "capability_version": "1",
+                "entity": "Invoice",
+                "query": {
+                  "select": [
+                    "invoice_id",
+                    "amount",
+                    "currency"
+                  ],
+                  "filter": {
+                    "op": "eq",
+                    "field": "payment_status",
+                    "value": "open"
+                  },
+                  "sort": [
+                    {
+                      "field": "invoice_id",
+                      "direction": "asc"
+                    }
+                  ],
+                  "limit": 25
+                },
+                "deadline_ms": 2000,
+                "allow_partial": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadResponse"
+                },
+                "example": {
+                  "request_id": "req-demo-001",
+                  "connection_id": "erp-finance",
+                  "capability_version": "1",
+                  "schema_version": "demo-7",
+                  "rows": [
+                    {
+                      "values": {
+                        "invoice_id": "INV-DEMO-001",
+                        "amount": "42000.00",
+                        "currency": "THB"
+                      },
+                      "source_ref": {
+                        "entity": "Invoice",
+                        "key": "INV-DEMO-001"
+                      },
+                      "observed_at": "2026-12-21T02:00:00Z"
+                    }
+                  ],
+                  "complete": true,
+                  "next_cursor": null,
+                  "warnings": []
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Denied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMedia"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unsupported"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "499": {
+            "$ref": "#/components/responses/Cancelled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/v1/discover": {
+      "post": {
+        "operationId": "discover",
+        "summary": "List the capabilities the caller can use on a connection",
+        "description": "Metadata only; never rows. Capabilities without a live grant are omitted.",
+        "tags": [
+          "Read API"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoverRequest"
+              },
+              "example": {
+                "connection_id": "erp-finance"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverResponse"
+                },
+                "example": {
+                  "connection_id": "erp-finance",
+                  "entities": [
+                    {
+                      "entity": "Invoice",
+                      "capabilities": [
+                        {
+                          "id": "invoices.read",
+                          "version": "1"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Denied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMedia"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "499": {
+            "$ref": "#/components/responses/Cancelled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/v1/describe": {
+      "post": {
+        "operationId": "describe",
+        "summary": "Describe an entity's schema as the caller may see it",
+        "description": "Returns only the fields the caller's grants expose. An entity with no grant is indistinguishable from a nonexistent one.",
+        "tags": [
+          "Read API"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeRequest"
+              },
+              "example": {
+                "connection_id": "erp-finance",
+                "entity": "Invoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitySchema"
+                },
+                "example": {
+                  "entity": "Invoice",
+                  "schema_version": "demo-7",
+                  "fingerprint": "0f3c9a51d2e87b64",
+                  "fields": {
+                    "invoice_id": "string",
+                    "amount": "decimal",
+                    "currency": "string",
+                    "payment_status": "string"
+                  },
+                  "key_fields": [
+                    "invoice_id"
+                  ],
+                  "supported_filters": [
+                    "eq",
+                    "in",
+                    "range",
+                    "and",
+                    "or"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Denied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMedia"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "499": {
+            "$ref": "#/components/responses/Cancelled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    },
+    "/v1/connections/{id}/health": {
+      "get": {
+        "operationId": "connectionHealth",
+        "summary": "Connection health",
+        "tags": [
+          "Read API"
+        ],
+        "description": "Connectivity and latency only. Available to callers who hold a grant on the connection; otherwise `404`. Health never widens authorization.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConnectionId"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReport"
+                },
+                "example": {
+                  "state": "healthy",
+                  "latency_ms": 3
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Denied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "499": {
+            "$ref": "#/components/responses/Cancelled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The credential determines the tenant and caller. Edition-specific authenticators (API keys, OIDC) all present as a bearer token."
+      }
+    },
+    "parameters": {
+      "XRequestId": {
+        "name": "X-Request-Id",
+        "in": "header",
+        "required": false,
+        "description": "Optional correlation id. Used if it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`, otherwise replaced. Echoed in the response and the audit record.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    "headers": {
+      "XRequestId": {
+        "description": "Correlation id for this request.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+        }
+      }
+    },
+    "responses": {
+      "InvalidBody": {
+        "description": "The request body or query is invalid. Never echoes the input.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "invalid_query",
+                "code": "invalid_body",
+                "message": "The request body is not valid."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Missing or invalid credentials. Does not say which.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string",
+              "const": "Bearer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "unauthenticated",
+                "code": "unauthenticated",
+                "message": "Authentication required."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Denied": {
+        "description": "Not authorized. Identical for a hidden field and a nonexistent one, so the schema cannot be probed. `policy_stale` means authorization policy was not current and the request was refused.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "denied",
+                "code": "denied",
+                "message": "Request is not authorized."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Not found. A connection, capability or entity that does not exist, that belongs to another tenant, or that the caller holds no grant for all look identical.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "not_found",
+                "code": "not_found",
+                "message": "Resource not found."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "`schema_changed` or `conflict`: the source schema changed, or a cursor is stale. Restart the query from the first page.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "schema_changed",
+                "code": "schema_changed",
+                "message": "The source schema changed; restart the query."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Request body exceeds the limit (64 KiB by default).",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "invalid_query",
+                "code": "body_too_large",
+                "message": "The request body is not valid."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "UnsupportedMedia": {
+        "description": "`Content-Type: application/json` is required.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "invalid_query",
+                "code": "unsupported_media_type",
+                "message": "The request body is not valid."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Unsupported": {
+        "description": "The capability does not support this operator, and no safe bounded alternative exists. Never silently substituted with a full scan.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "unsupported_query",
+                "code": "unsupported_filter_op",
+                "message": "Filter operator is not supported by this capability."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Rate or budget limit reached. Retry after the indicated delay, within the original time budget.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "Retry-After": {
+            "description": "Seconds, rounded up.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "rate_limited",
+                "code": "rate_limited",
+                "message": "Rate limit reached."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Cancelled": {
+        "description": "The request was cancelled (client went away or the grant was revoked). Non-standard status 499.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "cancelled",
+                "code": "cancelled",
+                "message": "The request was cancelled."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Internal error, including an invalid adapter page or an audit record that could not be written (the data is then withheld).",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "internal",
+                "code": "audit_unavailable",
+                "message": "The request could not be recorded and was withheld."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The data source is unavailable. Never returned as an empty result.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "source_unavailable",
+                "code": "source_unavailable",
+                "message": "The data source is unavailable."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      },
+      "Timeout": {
+        "description": "The deadline was exceeded. Never interpreted as an empty result.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "category": "deadline_exceeded",
+                "code": "deadline_exceeded",
+                "message": "The request deadline was exceeded."
+              },
+              "request_id": "req-1a297865afa-1"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ConnectionId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+        "examples": [
+          "erp-finance"
+        ]
+      },
+      "CapabilityId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+        "examples": [
+          "invoices.read"
+        ]
+      },
+      "FieldName": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+        "description": "Entity or field name. Restricted so it can never carry SQL, path or URL fragments.",
+        "examples": [
+          "payment_status"
+        ]
+      },
+      "Scalar": {
+        "description": "A filter or cell value. Floats are not accepted: exact numbers travel as decimal strings.",
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      },
+      "FieldType": {
+        "type": "string",
+        "enum": [
+          "string",
+          "integer",
+          "boolean",
+          "decimal",
+          "date",
+          "timestamp"
+        ],
+        "description": "`decimal` is a string such as `\"42000.00\"`; `date` is `YYYY-MM-DD`; `timestamp` is RFC 3339 UTC."
+      },
+      "FilterOp": {
+        "type": "string",
+        "enum": [
+          "eq",
+          "in",
+          "range",
+          "and",
+          "or"
+        ]
+      },
+      "Direction": {
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      },
+      "Filter": {
+        "description": "Allowlisted filter tree. There is no raw-expression, SQL or URL form. At most 8 levels deep and 64 nodes. Every referenced field must be permitted by the caller's grant, even if it is not returned.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FilterEq"
+          },
+          {
+            "$ref": "#/components/schemas/FilterIn"
+          },
+          {
+            "$ref": "#/components/schemas/FilterRange"
+          },
+          {
+            "$ref": "#/components/schemas/FilterAnd"
+          },
+          {
+            "$ref": "#/components/schemas/FilterOr"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "op",
+          "mapping": {
+            "eq": "#/components/schemas/FilterEq",
+            "in": "#/components/schemas/FilterIn",
+            "range": "#/components/schemas/FilterRange",
+            "and": "#/components/schemas/FilterAnd",
+            "or": "#/components/schemas/FilterOr"
+          }
+        }
+      },
+      "FilterEq": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "eq"
+          },
+          "field": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Scalar"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "field",
+          "value"
+        ],
+        "description": "Equality. Decimals compare numerically; strings by byte order. Null never matches."
+      },
+      "FilterIn": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "in"
+          },
+          "field": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scalar"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "field",
+          "values"
+        ]
+      },
+      "FilterRange": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "range"
+          },
+          "field": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "gt": {
+            "$ref": "#/components/schemas/Scalar"
+          },
+          "gte": {
+            "$ref": "#/components/schemas/Scalar"
+          },
+          "lt": {
+            "$ref": "#/components/schemas/Scalar"
+          },
+          "lte": {
+            "$ref": "#/components/schemas/Scalar"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "field"
+        ],
+        "description": "At least one bound is required; use only one of `gt`/`gte` and one of `lt`/`lte`. Null never matches.",
+        "anyOf": [
+          {
+            "required": [
+              "gt"
+            ]
+          },
+          {
+            "required": [
+              "gte"
+            ]
+          },
+          {
+            "required": [
+              "lt"
+            ]
+          },
+          {
+            "required": [
+              "lte"
+            ]
+          }
+        ]
+      },
+      "FilterAnd": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "and"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            },
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "filters"
+        ]
+      },
+      "FilterOr": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "or"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            },
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "filters"
+        ]
+      },
+      "Sort": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "direction"
+        ]
+      },
+      "Query": {
+        "type": "object",
+        "properties": {
+          "select": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldName"
+            },
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "filter": {
+            "$ref": "#/components/schemas/Filter"
+          },
+          "sort": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sort"
+            },
+            "maxItems": 4,
+            "description": "The capability's key fields are appended as a deterministic tie-breaker, so paging is stable."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100,
+            "description": "Page size. A grant may lower the effective value; the response then simply has fewer rows and a cursor."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque, time-limited. Bound to tenant, subject, capability, query and schema revision. Do not parse."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "select"
+        ]
+      },
+      "ReadRequest": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "$ref": "#/components/schemas/ConnectionId"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/CapabilityId"
+          },
+          "capability_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "entity": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "query": {
+            "$ref": "#/components/schemas/Query"
+          },
+          "deadline_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "description": "May shorten the 2000 ms source deadline, never extend it."
+          },
+          "allow_partial": {
+            "type": "boolean",
+            "default": false,
+            "description": "Partial results are returned only when this is true."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "capability",
+          "capability_version",
+          "entity",
+          "query"
+        ],
+        "description": "There is deliberately no tenant or subject field: both come from the credential. A body that includes one is rejected."
+      },
+      "Cell": {
+        "description": "A returned value. Null, unavailable and a real value are distinct states.",
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/components/schemas/Scalar"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "unavailable": {
+                "const": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "unavailable"
+            ]
+          }
+        ]
+      },
+      "SourceRef": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "key"
+        ]
+      },
+      "Row": {
+        "type": "object",
+        "properties": {
+          "values": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Cell"
+            }
+          },
+          "source_ref": {
+            "$ref": "#/components/schemas/SourceRef"
+          },
+          "observed_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+            "description": "When the source was read, not when the record last changed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "values",
+          "source_ref",
+          "observed_at"
+        ]
+      },
+      "Warning": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "ReadResponse": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "connection_id": {
+            "$ref": "#/components/schemas/ConnectionId"
+          },
+          "capability_version": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            }
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False only for an explicitly requested, authorized partial result."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null on the last page. Always present."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Warning"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "connection_id",
+          "capability_version",
+          "schema_version",
+          "rows",
+          "complete",
+          "next_cursor",
+          "warnings"
+        ]
+      },
+      "ErrorCategory": {
+        "type": "string",
+        "enum": [
+          "invalid_query",
+          "unsupported_query",
+          "unauthenticated",
+          "denied",
+          "not_found",
+          "conflict",
+          "schema_changed",
+          "budget_exceeded",
+          "rate_limited",
+          "source_unavailable",
+          "deadline_exceeded",
+          "cancelled",
+          "execution_unknown",
+          "internal"
+        ]
+      },
+      "ConnectError": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ErrorCategory"
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable machine code within the category."
+          },
+          "message": {
+            "type": "string",
+            "description": "Safe for display. Never contains secrets, record values or restricted-existence hints."
+          },
+          "retry_after_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "category",
+          "code",
+          "message"
+        ]
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ConnectError"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ]
+      },
+      "DiscoverRequest": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "$ref": "#/components/schemas/ConnectionId"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldName"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id"
+        ]
+      },
+      "CapabilityRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CapabilityId"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "EntitySummary": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityRef"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "capabilities"
+        ]
+      },
+      "DiscoverResponse": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "$ref": "#/components/schemas/ConnectionId"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntitySummary"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "entities"
+        ],
+        "description": "Only capabilities the caller holds a live grant for. Ungranted ones are absent, not forbidden."
+      },
+      "DescribeRequest": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "$ref": "#/components/schemas/ConnectionId"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/FieldName"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "entity"
+        ]
+      },
+      "EntitySchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/FieldName"
+          },
+          "schema_version": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Changes when the source schema changes, including fields the caller cannot see."
+          },
+          "fields": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldType"
+            },
+            "description": "Only fields the caller's grants expose."
+          },
+          "key_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldName"
+            }
+          },
+          "supported_filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterOp"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "entity",
+          "schema_version",
+          "fingerprint",
+          "fields",
+          "key_fields",
+          "supported_filters"
+        ]
+      },
+      "HealthState": {
+        "type": "string",
+        "enum": [
+          "healthy",
+          "degraded",
+          "unavailable"
+        ]
+      },
+      "HealthReport": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/HealthState"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "diagnostic_code": {
+            "type": "string",
+            "description": "A code only: no secrets, no record values."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "state"
+        ]
+      },
+      "Liveness": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ]
+      }
+    }
+  }
+}
