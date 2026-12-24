@@ -1,4 +1,4 @@
-//! Registered PostgreSQL endpoint settings (`ConnectionConfig::endpoint`).
+//! Registered SQL Server endpoint settings (`ConnectionConfig::endpoint`).
 //!
 //! This is administrator-registered configuration, never request input. It is
 //! still validated tightly: the driver may reach exactly the host it names
