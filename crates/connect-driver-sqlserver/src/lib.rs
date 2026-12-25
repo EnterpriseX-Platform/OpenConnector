@@ -31,7 +31,8 @@
 //! * **Payload-free errors:** server messages never leave this crate; only a
 //!   [`SqlError`] kind does.
 //!
-//! One connection per session, no pooling yet.
+//! One connection per session. This driver does not opt in to connection reuse:
+//! its session reset would first need testing against a real database.
 //!
 //! Register the connection with an endpoint like
 //! `{"host": "db.internal", "port": 1433, "database": "erp", "user": "connect_ro"}`.

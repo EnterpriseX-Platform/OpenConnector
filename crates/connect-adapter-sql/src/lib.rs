@@ -27,6 +27,7 @@ pub mod connector;
 pub mod dialect;
 pub mod exec;
 pub mod mapping;
+pub mod pool;
 pub mod testing;
 
 pub use compile::{compile, Param, Statement};
@@ -34,3 +35,4 @@ pub use connector::{SqlConnector, SqlSession};
 pub use dialect::Dialect;
 pub use exec::{SqlDriver, SqlError, SqlExecutor, SqlValue};
 pub use mapping::{ColumnMapping, Relation, SqlCatalog, SqlIdent, ViewMapping};
+pub use pool::{PoolConfig, PoolStats};

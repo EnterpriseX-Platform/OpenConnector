@@ -300,8 +300,10 @@ dependencies = [
  "connect-policy",
  "connect-runtime",
  "connect-sdk",
+ "getrandom 0.4.4",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

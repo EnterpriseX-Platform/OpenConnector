@@ -143,6 +143,18 @@ authentication, policy and secrets. A real deployment builds a
 every instance the same cursor key; `CursorSigner::ephemeral()` suits a single
 process only. See the crate docs for each.
 
+### Connection reuse
+
+`SqlConnector::with_pool(PoolConfig::default())` keeps idle database
+connections for the next request instead of logging in every time;
+`connect-demo` turns it on. A connection is reused only for the same tenant,
+connection, configuration and credential, only if everything run on it
+succeeded, and only after its session is checked. By default it is closed after
+60 seconds idle or 5 minutes in all, so a login disabled only in the database
+can keep reading for up to 5 minutes. Only the PostgreSQL driver
+supports this so far; the SQL Server and Oracle drivers open a connection per
+request.
+
 ## Security
 
 Please do not open a public issue for a vulnerability. Contact the maintainers

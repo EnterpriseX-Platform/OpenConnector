@@ -9,6 +9,7 @@ use crate::exec::{SqlDriver, SqlError, SqlExecutor, SqlValue};
 use crate::mapping::SqlCatalog;
 use async_trait::async_trait;
 use connect_sdk::{ConnectionConfig, SecretValue};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -56,6 +57,9 @@ pub struct ScriptedDriver {
     open_error: Arc<Mutex<Option<SqlError>>>,
     ping_result: Arc<Mutex<Result<(), SqlError>>>,
     delay: Arc<Mutex<Duration>>,
+    reuse: bool,
+    reset_result: Arc<Mutex<Result<(), SqlError>>>,
+    live: Arc<AtomicUsize>,
 }
 
 impl ScriptedDriver {
@@ -70,7 +74,23 @@ impl ScriptedDriver {
             open_error: Arc::default(),
             ping_result: Arc::new(Mutex::new(Ok(()))),
             delay: Arc::default(),
+            reuse: false,
+            reset_result: Arc::new(Mutex::new(Ok(()))),
+            live: Arc::default(),
         }
+    }
+
+    /// Let a pool reuse the executors.
+    pub fn reusable(mut self) -> Self {
+        self.reuse = true;
+        self
+    }
+    pub fn set_reset(&self, r: Result<(), SqlError>) {
+        *self.reset_result.lock().unwrap() = r;
+    }
+    /// Executors that exist right now, idle ones included.
+    pub fn live(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
     }
 
     /// Every statement executed so far, oldest first.
@@ -91,6 +111,12 @@ impl ScriptedDriver {
 
 struct ScriptedExecutor(ScriptedDriver);
 
+impl Drop for ScriptedExecutor {
+    fn drop(&mut self) {
+        self.0.live.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[async_trait]
 impl SqlDriver for ScriptedDriver {
     async fn open(
@@ -101,6 +127,7 @@ impl SqlDriver for ScriptedDriver {
         if let Some(e) = *self.open_error.lock().unwrap() {
             return Err(e);
         }
+        self.live.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(ScriptedExecutor(self.clone())))
     }
 }
@@ -126,6 +153,14 @@ impl SqlExecutor for ScriptedExecutor {
 
     async fn ping(&self, _timeout: Duration) -> Result<(), SqlError> {
         *self.0.ping_result.lock().unwrap()
+    }
+
+    fn supports_reuse(&self) -> bool {
+        self.0.reuse
+    }
+
+    async fn reset(&self, _timeout: Duration) -> Result<(), SqlError> {
+        *self.0.reset_result.lock().unwrap()
     }
 
     async fn close(self: Box<Self>) {}

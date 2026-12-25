@@ -14,7 +14,7 @@
 //! capability, so what it can read is decided by the catalog and, above all,
 //! by what the database account may `SELECT`. Use a read-only account.
 
-use connect_adapter_sql::{SqlCatalog, SqlConnector, SqlDriver};
+use connect_adapter_sql::{PoolConfig, SqlCatalog, SqlConnector, SqlDriver};
 use connect_contracts::manifest::AuthMode;
 use connect_contracts::*;
 use connect_sdk::{ConnectionConfig, Connector};
@@ -67,8 +67,10 @@ pub fn load(path: &str, password: String) -> Result<SqlSource, String> {
     let driver = driver_for(&demo.driver)?;
     let catalog = SqlCatalog::from_json(&demo.catalog.to_string())
         .map_err(|e| format!("catalog rejected: {}", e.code))?;
-    let connector =
-        SqlConnector::new(catalog, driver).map_err(|e| format!("catalog rejected: {}", e.code))?;
+    let connector = SqlConnector::new(catalog, driver)
+        .map_err(|e| format!("catalog rejected: {}", e.code))?
+        .with_pool(PoolConfig::default())
+        .map_err(|e| format!("cannot set up connection reuse: {}", e.code))?;
     let capability = connector
         .manifest()
         .capabilities

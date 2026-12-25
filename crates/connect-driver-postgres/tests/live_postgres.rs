@@ -11,7 +11,7 @@
 //! `CONNECT_TEST_PG_TLS_CA` (a PEM file) for a server with `ssl=on` whose
 //! certificate names `localhost` and `127.0.0.1`.
 
-use connect_adapter_sql::{SqlCatalog, SqlConnector};
+use connect_adapter_sql::{PoolConfig, SqlCatalog, SqlConnector};
 use connect_contracts::manifest::AuthMode;
 use connect_contracts::*;
 use connect_driver_postgres::PostgresDriver;
@@ -77,6 +77,13 @@ GRANT SELECT ON finance.v_invoices, finance.v_writer, finance.v_slow TO connect_
 GRANT INSERT ON finance.audit_log TO connect_ro;
 GRANT USAGE ON SEQUENCE finance.audit_log_id_seq TO connect_ro;
 GRANT EXECUTE ON FUNCTION finance.log_hit() TO connect_ro;
+-- For the connection reuse tests.
+CREATE VIEW finance.v_session AS SELECT pg_backend_pid()::text AS invoice_no;
+CREATE FUNCTION finance.take_lock() RETURNS text LANGUAGE sql VOLATILE AS
+  $$ SELECT pg_backend_pid()::text FROM pg_advisory_lock(4242) $$;
+CREATE VIEW finance.v_locker AS SELECT finance.take_lock() AS invoice_no;
+GRANT SELECT ON finance.v_session, finance.v_locker TO connect_ro;
+GRANT EXECUTE ON FUNCTION finance.take_lock() TO connect_ro;
 "#;
 
 async fn admin() -> tokio_postgres::Client {
@@ -808,4 +815,145 @@ async fn tls_rejects_a_trusted_certificate_issued_for_another_name() {
     )
     .await;
     assert!(admin.is_ok(), "server is reachable");
+}
+
+// ---- connection reuse ------------------------------------------------------------
+
+fn pooled(relation: &str, idle: Duration) -> SqlConnector {
+    let limits = PoolConfig {
+        idle_timeout: idle,
+        ..PoolConfig::default()
+    };
+    SqlConnector::new(catalog(relation, key_only()), Arc::new(PostgresDriver))
+        .unwrap()
+        .with_pool(limits)
+        .unwrap()
+}
+
+/// One request: connect, read the first key, close.
+async fn one_request(c: &SqlConnector) -> Result<String, ConnectError> {
+    let cfg = config(c, endpoint(port(), RO_USER));
+    let ctx = ctx(5_000);
+    let session = c.connect(&ctx, &cfg, SecretValue::new(RO_PASSWORD)).await?;
+    let q = query(json!({"select": ["invoice_no"], "limit": 1}));
+    let page = session.read(&ctx, &c.manifest().capabilities[0], &q).await;
+    session.close().await;
+    Ok(page?.rows[0].source_ref.key.clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a live PostgreSQL; see module docs"]
+async fn reuse_keeps_one_session_and_survives_a_killed_one() {
+    setup();
+    let c = pooled("finance.v_session", Duration::from_secs(60));
+    let first = one_request(&c).await.unwrap();
+    for _ in 0..5 {
+        assert_eq!(one_request(&c).await.unwrap(), first, "same server session");
+    }
+    assert_eq!(c.pool_stats().unwrap().opened, 1);
+    // The server drops the idle session; the caller must not notice.
+    kill(&first).await;
+    let next = one_request(&c).await.unwrap();
+    assert_eq!(c.pool_stats().unwrap().opened, 2);
+    assert_eq!(one_request(&c).await.unwrap(), next);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a live PostgreSQL; see module docs"]
+async fn reuse_is_faster_than_reconnecting() {
+    setup();
+    let c = pooled("finance.v_invoices", Duration::from_secs(60));
+    let fresh = SqlConnector::new(
+        catalog("finance.v_invoices", key_only()),
+        Arc::new(PostgresDriver),
+    );
+    let fresh = fresh.unwrap();
+    one_request(&c).await.unwrap();
+    let mut took = [Duration::ZERO; 2];
+    for (t, conn) in took.iter_mut().zip([&fresh, &c]) {
+        let started = Instant::now();
+        for _ in 0..50 {
+            one_request(conn).await.unwrap();
+        }
+        *t = started.elapsed() / 50;
+    }
+    println!(
+        "per request: new connection {:?}, reused {:?}",
+        took[0], took[1]
+    );
+    assert_eq!(c.pool_stats().unwrap().opened, 1);
+    assert!(took[1] < took[0]);
+}
+
+async fn kill(session: &str) {
+    let killed: bool = admin()
+        .await
+        .query_one("SELECT pg_terminate_backend($1::text::int)", &[&session])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(killed);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a live PostgreSQL; see module docs"]
+async fn reuse_starts_from_a_clean_read_only_session() {
+    setup();
+    // This view leaves a session-level lock behind, which a rollback keeps.
+    let c = pooled("finance.v_locker", Duration::from_secs(60));
+    let admin = admin().await;
+    let locks = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4242";
+    let pid = one_request(&c).await.unwrap();
+    let held: i64 = admin.query_one(locks, &[]).await.unwrap().get(0);
+    assert_eq!(
+        held, 1,
+        "the lock outlives the request, so reset has work to do"
+    );
+
+    // Same connection, reset on checkout and not used further.
+    let cfg = config(&c, endpoint(port(), RO_USER));
+    let session = c
+        .connect(&ctx(5_000), &cfg, SecretValue::new(RO_PASSWORD))
+        .await
+        .unwrap();
+    assert_eq!(c.pool_stats().unwrap().reused, 1, "session {pid}");
+    let held: i64 = admin.query_one(locks, &[]).await.unwrap().get(0);
+    assert_eq!(held, 0);
+    session.close().await;
+
+    // Read-only still holds on a reused session: the write is refused.
+    let columns = json!({
+        "invoice_no": {"column": "invoice_no", "type": "string"},
+        "note": {"column": "note", "type": "string"}
+    });
+    let c = SqlConnector::new(
+        catalog("finance.v_writer", columns),
+        Arc::new(PostgresDriver),
+    )
+    .unwrap()
+    .with_pool(PoolConfig::default())
+    .unwrap();
+    let cfg = config(&c, endpoint(port(), RO_USER));
+    c.connect(&ctx(5_000), &cfg, SecretValue::new(RO_PASSWORD))
+        .await
+        .unwrap()
+        .close()
+        .await;
+    let session = c
+        .connect(&ctx(5_000), &cfg, SecretValue::new(RO_PASSWORD))
+        .await
+        .unwrap();
+    assert_eq!(c.pool_stats().unwrap().reused, 1);
+    let q = query(json!({"select": ["invoice_no", "note"], "limit": 1}));
+    let cap = &c.manifest().capabilities[0];
+    assert!(session.read(&ctx(5_000), cap, &q).await.is_err());
+    session.close().await;
+    assert_eq!(c.pool_stats().unwrap().idle, 0, "closed after the error");
+    let n: i64 = admin
+        .query_one("SELECT count(*) FROM finance.audit_log", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 0);
 }

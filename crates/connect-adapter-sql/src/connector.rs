@@ -3,6 +3,7 @@
 use crate::compile::{compile, Statement};
 use crate::exec::{SqlDriver, SqlExecutor, SqlValue};
 use crate::mapping::{SqlCatalog, ViewMapping};
+use crate::pool::{Pool, PoolConfig, PoolStats};
 use async_trait::async_trait;
 use connect_contracts::*;
 use connect_sdk::cursor::{decode_offset, encode_offset, fnv};
@@ -29,6 +30,7 @@ pub struct SqlConnector {
     manifest: ConnectorManifest,
     views: Arc<Vec<View>>,
     driver: Arc<dyn SqlDriver>,
+    pool: Option<Arc<Pool>>,
     clock: Clock,
 }
 
@@ -56,6 +58,7 @@ impl SqlConnector {
             manifest,
             views: Arc::new(views),
             driver,
+            pool: None,
             clock: Arc::new(|| rfc3339_utc(unix_now())),
         })
     }
@@ -64,6 +67,18 @@ impl SqlConnector {
     pub fn with_clock(mut self, clock: impl Fn() -> String + Send + Sync + 'static) -> Self {
         self.clock = Arc::new(clock);
         self
+    }
+
+    /// Keep idle connections for reuse; see [`crate::pool`] for the rules.
+    /// Without this, every session opens its own connection.
+    pub fn with_pool(mut self, config: PoolConfig) -> Result<Self, ConnectError> {
+        self.pool = Some(Pool::new(config)?);
+        Ok(self)
+    }
+
+    /// `None` without a pool.
+    pub fn pool_stats(&self) -> Option<PoolStats> {
+        self.pool.as_ref().map(|p| p.stats())
     }
 
     pub fn connector_ref(&self) -> String {
@@ -104,10 +119,14 @@ impl Connector for SqlConnector {
         }
         let executor = ctx
             .guard(async {
-                self.driver
-                    .open(config, credential)
-                    .await
-                    .map_err(ConnectError::from)
+                match &self.pool {
+                    Some(pool) => {
+                        pool.checkout(&*self.driver, &ctx.tenant, config, credential)
+                            .await
+                    }
+                    None => self.driver.open(config, credential).await,
+                }
+                .map_err(ConnectError::from)
             })
             .await?;
         Ok(Box::new(SqlSession {

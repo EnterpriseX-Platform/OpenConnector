@@ -23,7 +23,8 @@
 //! * **Payload-free errors:** database messages never leave this crate; only
 //!   a [`SqlError`] kind does.
 //!
-//! One connection per session, no pooling yet.
+//! One connection per session. `SqlConnector::with_pool` reuses them after
+//! `DISCARD ALL`, which returns a session to its login state.
 //!
 //! Register the connection with an endpoint like
 //! `{"host": "db.internal", "port": 5432, "database": "erp", "user": "connect_ro"}`.
@@ -326,6 +327,21 @@ impl SqlExecutor for PgExecutor {
         })
         .await
         .unwrap_or(Err(SqlError::Timeout))
+    }
+
+    fn supports_reuse(&self) -> bool {
+        true
+    }
+
+    /// `DISCARD ALL` resets settings to the login defaults (read-only among
+    /// them), and drops prepared statements, temporary tables and session
+    /// locks. It fails inside a transaction, so a leftover one is caught too.
+    async fn reset(&self, timeout: Duration) -> Result<(), SqlError> {
+        let _one_at_a_time = self.gate.lock().await;
+        match tokio::time::timeout(timeout, self.client.batch_execute("DISCARD ALL")).await {
+            Ok(r) => r.map_err(|e| classify(&e, false)),
+            Err(_elapsed) => Err(SqlError::Timeout),
+        }
     }
 
     async fn close(self: Box<Self>) {

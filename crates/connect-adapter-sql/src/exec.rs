@@ -87,7 +87,7 @@ impl SqlError {
     }
 }
 
-/// An open, scoped database connection (or pool slot) for one tenant.
+/// An open, scoped database connection for one tenant.
 #[async_trait]
 pub trait SqlExecutor: Send + Sync {
     fn dialect(&self) -> Dialect;
@@ -102,6 +102,20 @@ pub trait SqlExecutor: Send + Sync {
 
     /// Cheapest round trip that proves the connection works.
     async fn ping(&self, timeout: Duration) -> Result<(), SqlError>;
+
+    /// Whether this connection may serve another request of the same tenant,
+    /// connection and credential after [`reset`](Self::reset). Off unless the
+    /// driver opts in.
+    fn supports_reuse(&self) -> bool {
+        false
+    }
+
+    /// Clear everything a previous request could have left in the session and
+    /// prove the connection is alive. An error means "do not reuse". Must not
+    /// reconnect.
+    async fn reset(&self, _timeout: Duration) -> Result<(), SqlError> {
+        Err(SqlError::Other)
+    }
 
     async fn close(self: Box<Self>);
 }

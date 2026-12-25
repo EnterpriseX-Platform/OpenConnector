@@ -11,9 +11,11 @@ connect-sdk.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["time"] }
+sha2 = "0.11"
+getrandom = "0.4"
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
 connect-runtime.workspace = true
 connect-policy.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }
