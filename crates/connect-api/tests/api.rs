@@ -75,6 +75,7 @@ fn rig_with(g: Grant, config: RuntimeConfig, api: connect_api::ApiConfig) -> Rig
             },
         )))
         .clock(clock)
+        .cursor_signer(connect_runtime::CursorSigner::ephemeral().unwrap())
         .connector(Arc::new(mock))
         .config(config)
         .build()

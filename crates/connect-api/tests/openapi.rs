@@ -66,6 +66,7 @@ fn app() -> Router {
             },
         )))
         .clock(clock)
+        .cursor_signer(connect_runtime::CursorSigner::ephemeral().unwrap())
         .connector(Arc::new(MockErp::new()))
         .build()
         .unwrap();

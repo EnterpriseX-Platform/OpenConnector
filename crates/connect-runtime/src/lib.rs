@@ -10,11 +10,13 @@
 //! plug in their own without changing the runtime.
 
 pub mod audit;
+pub mod cursor;
 pub mod defaults;
 pub mod ext;
 mod runtime;
 
 pub use audit::{AuditEvent, Operation, Outcome};
+pub use cursor::CursorSigner;
 pub use ext::{
     AuditSink, Authenticator, Clock, ConnectionRecord, ConnectionRegistry, Credentials,
     PolicySource, SecretResolver,

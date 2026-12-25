@@ -408,8 +408,11 @@ dependencies = [
  "connect-contracts",
  "connect-policy",
  "connect-sdk",
+ "getrandom 0.4.4",
+ "hmac",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

@@ -1,6 +1,7 @@
 //! The runtime: builder and the four operations.
 
 use crate::audit::{AuditEvent, Operation, Outcome};
+use crate::cursor::CursorSigner;
 use crate::ext::*;
 use connect_contracts::*;
 use connect_policy::{
@@ -129,6 +130,7 @@ pub struct Runtime {
     audit: Arc<dyn AuditSink>,
     registry: Arc<dyn ConnectionRegistry>,
     clock: Arc<dyn Clock>,
+    cursors: CursorSigner,
     connectors: HashMap<String, Arc<dyn Connector>>,
     config: RuntimeConfig,
     gates: Mutex<HashMap<(TenantId, ConnectionId), Arc<Semaphore>>>,
@@ -142,6 +144,7 @@ pub struct RuntimeBuilder {
     audit: Option<Arc<dyn AuditSink>>,
     registry: Option<Arc<dyn ConnectionRegistry>>,
     clock: Option<Arc<dyn Clock>>,
+    cursors: Option<CursorSigner>,
     connectors: Vec<Arc<dyn Connector>>,
     config: RuntimeConfig,
 }
@@ -169,6 +172,12 @@ impl RuntimeBuilder {
     }
     pub fn clock(mut self, v: Arc<dyn Clock>) -> Self {
         self.clock = Some(v);
+        self
+    }
+    /// Signs pagination tokens. Required, so that running several instances
+    /// with different keys is a visible choice and not a silent default.
+    pub fn cursor_signer(mut self, v: CursorSigner) -> Self {
+        self.cursors = Some(v);
         self
     }
     /// Register a connector, addressed as `<connector_id>@<version>`.
@@ -216,6 +225,7 @@ impl RuntimeBuilder {
                 .registry
                 .ok_or_else(|| missing("a ConnectionRegistry"))?,
             clock: self.clock.ok_or_else(|| missing("a Clock"))?,
+            cursors: self.cursors.ok_or_else(|| missing("a CursorSigner"))?,
             connectors,
             config: self.config,
             gates: Mutex::new(HashMap::new()),
@@ -470,6 +480,16 @@ impl Runtime {
     ) -> Result<ReadResponse, Fail> {
         let principal = self.authenticate(creds, trail).await?;
         let adm = self.admit_read(&principal, req, trail).await?;
+        // Unwrap the caller's token before any source work. The adapter only
+        // ever sees a cursor it minted itself.
+        let mut query = adm.allowed.query.clone();
+        if let Some(token) = &req.query.cursor {
+            let inner = self
+                .cursors
+                .open(&principal, req, token, self.clock.now_unix())
+                .map_err(Fail::error)?;
+            query.cursor = Some(inner);
+        }
         // Held until the response is built.
         let _permit = self.acquire(&principal.tenant, &req.connection_id)?;
 
@@ -489,15 +509,13 @@ impl Runtime {
 
         // The runtime enforces the deadline itself; it never relies on the
         // adapter to be well behaved.
-        let read = ctx
-            .guard(session.read(&ctx, &adm.cap, &adm.allowed.query))
-            .await;
+        let read = ctx.guard(session.read(&ctx, &adm.cap, &query)).await;
         session.close().await;
         let page = read.map_err(|e| Fail::error(sanitize(e)))?;
 
         // Verify against what was actually authorized (clamped limit, caller's projection).
         let effective = ReadRequest {
-            query: adm.allowed.query.clone(),
+            query,
             ..req.clone()
         };
         verify_page_with_budget(&adm.cap, &effective, &page, adm.allowed.max_response_bytes)
@@ -515,6 +533,13 @@ impl Runtime {
             _ => return Err(Fail::denied("revoked_during_read", ConnectError::denied())),
         }
 
+        let next_cursor = page
+            .next_cursor
+            .as_ref()
+            .map(|c| self.cursors.seal(&principal, req, c, self.clock.now_unix()))
+            .transpose()
+            .map_err(Fail::error)?;
+
         trail.rows = page.rows.len() as u32;
         trail.bytes = serde_json::to_vec(&page.rows)
             .map(|b| b.len() as u64)
@@ -526,7 +551,7 @@ impl Runtime {
             schema_version: page.schema_version,
             rows: page.rows,
             complete: page.complete,
-            next_cursor: page.next_cursor,
+            next_cursor,
             warnings: page.warnings,
         })
     }

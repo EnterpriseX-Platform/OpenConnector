@@ -7,9 +7,11 @@
 //! mismatch reports `schema_changed` so callers restart instead of paging
 //! across a shape change.
 //!
-//! Limits, stated plainly: the binding is a non-cryptographic hash (it stops
-//! accidents and casual replay, not a determined caller), and tokens do not
-//! expire. Signing and expiry belong in the runtime and are not done yet.
+//! The binding is a non-cryptographic hash that catches mistakes, not
+//! attacks, and these cursors do not expire. Signing and expiry are the
+//! runtime's job: it wraps every adapter cursor in a signed token and unwraps
+//! it again, so callers never handle one of these directly. The wrapper is
+//! signed, not encrypted, so keep record values and secrets out of a cursor.
 
 use connect_contracts::{ConnectError, Cursor, ErrorCategory};
 

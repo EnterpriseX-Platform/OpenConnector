@@ -12,6 +12,9 @@ connect-policy.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+hmac = "0.13"
+sha2 = "0.11"
+getrandom = "0.4"
 tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]

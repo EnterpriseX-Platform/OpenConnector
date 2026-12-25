@@ -619,7 +619,7 @@
         }
       },
       "Conflict": {
-        "description": "`schema_changed` or `conflict`: the source schema changed, or a cursor is stale. Restart the query from the first page.",
+        "description": "`schema_changed` or `conflict`: the source schema changed, or the cursor expired (`cursor_expired`). Restart the query from the first page.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/XRequestId"
@@ -1115,7 +1115,7 @@
           },
           "cursor": {
             "type": "string",
-            "description": "Opaque, time-limited. Bound to tenant, subject, capability, query and schema revision. Do not parse."
+            "description": "Opaque, signed and time-limited. Bound to tenant, subject, connection, capability, query and schema revision, so every other part of the request must stay the same. Do not parse."
           }
         },
         "additionalProperties": false,

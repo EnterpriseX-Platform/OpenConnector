@@ -20,6 +20,8 @@ page. It never takes SQL, URLs or free-form commands from a client.
   Source and Connect policy combine by intersection, never union.
 - **Tenant from identity.** The tenant comes from the authenticated principal,
   never from the request body.
+- **Signed cursors.** Paging tokens are HMAC-signed, expire (15 minutes by
+  default) and work only for the caller and query they were issued to.
 - **Secrets by reference.** Connection records hold a reference, not a
   password. Errors and logs carry no payload data and no secret material.
 - **No data at rest.** Connect stores no business payloads.
@@ -50,6 +52,9 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+CI pins the Rust version in `.github/workflows/ci.yml`; another `rustfmt` may
+format slightly differently.
 
 Tests that need a real database are marked `#[ignore]` and are skipped by
 default. Each driver's `tests/live_*.rs` documents the environment variables
@@ -134,8 +139,9 @@ other host requires TLS.
 `connect-api` and `connect-demo` use fixed demo implementations of
 authentication, policy and secrets. A real deployment builds a
 `connect_runtime::Runtime` with its own `Authenticator`, `PolicySource`,
-`SecretResolver`, audit sink and connection registry. See the crate docs for
-each trait.
+`SecretResolver`, `AuditSink`, `ConnectionRegistry` and `CursorSigner`. Give
+every instance the same cursor key; `CursorSigner::ephemeral()` suits a single
+process only. See the crate docs for each.
 
 ## Security
 

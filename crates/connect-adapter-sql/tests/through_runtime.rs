@@ -86,6 +86,7 @@ fn rig(driver: ScriptedDriver, grants: Vec<Grant>) -> Rig {
             },
         )))
         .clock(clock)
+        .cursor_signer(connect_runtime::CursorSigner::ephemeral().unwrap())
         .connector(Arc::new(connector))
         .config(RuntimeConfig::default())
         .build()

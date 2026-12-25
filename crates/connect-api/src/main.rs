@@ -119,6 +119,7 @@ async fn main() {
         .audit(Arc::new(JsonlAuditSink::stdout()))
         .registry(Arc::new(StaticRegistry::new().with(tenant, record)))
         .clock(clock)
+        .cursor_signer(connect_runtime::CursorSigner::ephemeral().expect("system randomness"))
         .connector(connector)
         .build()
         .expect("demo runtime is complete");

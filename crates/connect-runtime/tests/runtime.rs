@@ -13,6 +13,7 @@ use std::sync::Arc;
 const NOW: u64 = 1_800_000_000;
 const KEY_A: &str = "key-alice";
 const KEY_B: &str = "key-bob";
+const KEY_C: &str = "key-carol";
 
 fn fnames(v: &[&str]) -> BTreeSet<FieldName> {
     v.iter().map(|s| FieldName::new(*s).unwrap()).collect()
@@ -94,6 +95,7 @@ fn rig(o: Opts) -> Rig {
         .authenticator(Arc::new(
             StaticKeyAuthenticator::new()
                 .with_key(KEY_A, principal("avalant", "user-1"))
+                .with_key(KEY_C, principal("avalant", "user-2"))
                 .with_key(KEY_B, principal("demo-bank-th", "user-9")),
         ))
         .policy_source(o.policy.unwrap_or_else(|| {
@@ -111,6 +113,7 @@ fn rig(o: Opts) -> Rig {
         // Only avalant has the connection registered.
         .registry(Arc::new(StaticRegistry::new().with(ta, ra)))
         .clock(clock.clone())
+        .cursor_signer(connect_runtime::CursorSigner::ephemeral().unwrap())
         .connector(Arc::new(mock))
         .config(o.config)
         .build()
@@ -232,6 +235,81 @@ async fn pagination_works_through_the_runtime() {
     .unwrap();
     assert_eq!(p1.rows.len() + p2.rows.len() + p3.rows.len(), 60);
     assert!(p3.next_cursor.is_none());
+}
+
+async fn first_cursor(r: &Rig, q: &Value) -> Cursor {
+    read(r, req(q.clone())).await.unwrap().next_cursor.unwrap()
+}
+fn with_cursor(q: &Value, c: &str) -> ReadRequest {
+    let mut q = q.clone();
+    q["cursor"] = json!(c);
+    req(q)
+}
+
+#[tokio::test]
+async fn forged_cursors_never_reach_the_source() {
+    let r = rig(Opts::default());
+    let q = json!({"select": ["invoice_id"], "limit": 5});
+    let token = first_cursor(&r, &q).await;
+    let token = token.as_str();
+    assert!(token.starts_with("c1."));
+    // What an adapter would accept on its own: the raw cursor inside.
+    let raw = token.splitn(5, '.').nth(4).unwrap();
+    assert!(raw.starts_with("mock1.5."));
+    let skipped = token.replace("mock1.5.", "mock1.50.");
+    // Were one of these passed on, the outage would show instead.
+    r.faults
+        .update(|f| f.error = Some(ConnectError::source_unavailable()));
+    for forged in [raw, skipped.as_str(), "garbage", ""] {
+        let e = read(&r, with_cursor(&q, forged)).await.unwrap_err();
+        assert_eq!(e.code, "bad_cursor", "{forged}");
+        assert_eq!(e.http_status(), 400);
+    }
+    let e = read(&r, with_cursor(&q, token)).await.unwrap_err();
+    assert_eq!(e.category, ErrorCategory::SourceUnavailable);
+}
+
+#[tokio::test]
+async fn a_cursor_is_refused_for_another_subject_or_query() {
+    let other = grant("avalant", "user-2");
+    let r = rig(Opts {
+        grants: vec![grant("avalant", "user-1"), other],
+        ..Opts::default()
+    });
+    let q = json!({"select": ["invoice_id"], "limit": 5});
+    let token = first_cursor(&r, &q).await;
+    // Same tenant and an equal grant: only the subject differs.
+    assert!(r
+        .rt
+        .read(&creds(KEY_C), req(q.clone()), ctl())
+        .await
+        .is_ok());
+    let e =
+        r.rt.read(&creds(KEY_C), with_cursor(&q, token.as_str()), ctl())
+            .await
+            .unwrap_err();
+    assert_eq!(e.code, "bad_cursor");
+    let q2 = json!({"select": ["invoice_id", "amount"], "limit": 5});
+    let e = read(&r, with_cursor(&q2, token.as_str()))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "bad_cursor");
+}
+
+#[tokio::test]
+async fn cursors_expire_and_each_page_renews_the_time() {
+    let r = rig(Opts::default());
+    let q = json!({"select": ["invoice_id"], "limit": 5});
+    let t1 = first_cursor(&r, &q).await;
+    r.clock.advance(899);
+    let p2 = read(&r, with_cursor(&q, t1.as_str())).await.unwrap();
+    r.clock.advance(1);
+    let e = read(&r, with_cursor(&q, t1.as_str())).await.unwrap_err();
+    assert_eq!(e.code, "cursor_expired");
+    assert_eq!(e.http_status(), 409);
+    let t2 = p2.next_cursor.unwrap();
+    r.clock.advance(800);
+    assert!(read(&r, with_cursor(&q, t2.as_str())).await.is_ok());
 }
 
 // ---- authentication and tenancy ----------------------------------------------
@@ -622,6 +700,7 @@ async fn unresolvable_secret_is_reported_without_naming_it() {
             },
         )))
         .clock(clock)
+        .cursor_signer(connect_runtime::CursorSigner::ephemeral().unwrap())
         .connector(Arc::new(MockErp::new()))
         .build()
         .unwrap();
