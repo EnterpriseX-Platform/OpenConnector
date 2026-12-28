@@ -1,0 +1,17 @@
+[package]
+name = "connect-conformance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Conformance kit: the checks every Connect adapter must pass, run against any Connector."
+
+[dependencies]
+connect-contracts.workspace = true
+connect-sdk.workspace = true
+tokio = { workspace = true, features = ["time", "macros", "rt"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+connect-adapter-mock.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }

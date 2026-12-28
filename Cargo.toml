@@ -23,3 +23,4 @@ connect-driver-postgres = { version = "0.1.0", path = "crates/connect-driver-pos
 connect-driver-sqlserver = { version = "0.1.0", path = "crates/connect-driver-sqlserver" }
 connect-driver-oracle = { version = "0.1.0", path = "crates/connect-driver-oracle" }
 connect-runtime = { version = "0.1.0", path = "crates/connect-runtime" }
+connect-conformance = { version = "0.1.0", path = "crates/connect-conformance" }

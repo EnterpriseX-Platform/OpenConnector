@@ -16,6 +16,7 @@ getrandom = "0.4"
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
+connect-conformance.workspace = true
 connect-runtime.workspace = true
 connect-policy.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }

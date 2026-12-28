@@ -41,6 +41,7 @@ page. It never takes SQL, URLs or free-form commands from a client.
 | `connect-driver-sqlserver` | SQL Server driver. |
 | `connect-driver-oracle` | Oracle driver (pure Rust). |
 | `connect-bench` | Load generator: Connect-added read latency under concurrency. |
+| `connect-conformance` | Conformance kit: the checks every adapter must pass, run against any `Connector`. |
 
 ## Build and test
 
@@ -163,6 +164,26 @@ succeeded, and only after its session is checked. By default it is closed after
 can keep reading for up to 5 minutes. Only the PostgreSQL driver
 supports this so far; the SQL Server and Oracle drivers open a connection per
 request.
+
+## Conformance kit
+
+`connect-conformance` runs the same checks against any `Connector`: input is
+re-checked by the adapter, tenants are isolated, deadlines and cancellation
+are honoured, discover and describe agree with the capability, credentials
+never appear in output, and source faults map to the right error. Given real
+data it also checks projection, sort (nulls lowest, decimals by value),
+filters against its own evaluation, paging and cursor binding.
+
+```rust
+let report = connect_conformance::run(&subject).await;
+println!("{report}");
+report.assert_conforms(&[/* checks this subject is expected to skip */]);
+```
+
+It runs in CI on the mock adapter and on the SQL connector with a scripted
+driver (contract checks only, with and without connection reuse), and
+against a real PostgreSQL in that driver's live tests. Its own tests wrap the
+mock in deliberate bugs to show that each one is caught.
 
 ## Benchmarks
 

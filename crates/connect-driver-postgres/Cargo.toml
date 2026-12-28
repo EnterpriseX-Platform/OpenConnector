@@ -23,6 +23,7 @@ tokio-postgres-rustls = { version = "0.13", optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 
 [dev-dependencies]
+connect-conformance.workspace = true
 connect-policy.workspace = true
 connect-runtime.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }

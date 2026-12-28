@@ -957,3 +957,119 @@ async fn reuse_starts_from_a_clean_read_only_session() {
         .get(0);
     assert_eq!(n, 0);
 }
+
+// ---- the shared conformance kit ---------------------------------------------------
+
+const KIT_USER: &str = "connect_kit";
+const KIT_PASSWORD: &str = "kit-test-password-1";
+
+/// The kit's own copy of the data and its own login, so its fault hooks
+/// (blocking the login, locking the table) cannot disturb the other tests.
+const KIT_SQL: &str = r#"
+CREATE TABLE finance.kit_invoices AS SELECT * FROM finance.invoices;
+CREATE VIEW finance.v_kit_invoices AS SELECT * FROM finance.kit_invoices;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'connect_kit') THEN
+    CREATE ROLE connect_kit LOGIN;
+  END IF;
+END $$;
+ALTER ROLE connect_kit LOGIN PASSWORD 'kit-test-password-1';
+GRANT USAGE ON SCHEMA finance TO connect_kit;
+GRANT SELECT ON finance.v_kit_invoices TO connect_kit;
+"#;
+
+/// Run admin SQL from a synchronous hook, on a thread with its own runtime.
+fn admin_now(sql: &'static str) {
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { admin().await.batch_execute(sql).await.expect(sql) });
+    })
+    .join()
+    .unwrap();
+}
+
+/// Holds an exclusive lock on the kit's table until dropped, so reads wait.
+struct TableLock {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl TableLock {
+    fn take() -> Self {
+        let (stop, stopped) = std::sync::mpsc::channel();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let a = admin().await;
+                    a.batch_execute(
+                        "BEGIN; LOCK TABLE finance.kit_invoices IN ACCESS EXCLUSIVE MODE",
+                    )
+                    .await
+                    .expect("lock");
+                    ready.send(()).unwrap();
+                    let _ = stopped.recv();
+                    a.batch_execute("ROLLBACK").await.expect("unlock");
+                });
+        });
+        is_ready.recv().expect("lock taken");
+        Self { stop, thread }
+    }
+    fn release(self) {
+        let _ = self.stop.send(());
+        self.thread.join().unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn postgres_passes_the_conformance_kit() {
+    setup();
+    admin_now(KIT_SQL);
+    let connector = SqlConnector::new(
+        catalog("finance.v_kit_invoices", invoice_columns()),
+        Arc::new(PostgresDriver),
+    )
+    .unwrap();
+    let cfg = config(&connector, endpoint(port(), KIT_USER));
+    let lock = Arc::new(std::sync::Mutex::new(None::<TableLock>));
+    let subject = connect_conformance::Subject {
+        name: "sql.view on PostgreSQL".into(),
+        connector: Arc::new(connector),
+        config: cfg,
+        credential: KIT_PASSWORD.into(),
+        invalid_credential: Some("not-the-kit-password".into()),
+        evaluates_queries: true,
+        hooks: connect_conformance::Hooks {
+            fail_source: Some(Box::new(|on| {
+                admin_now(if on {
+                    "ALTER ROLE connect_kit NOLOGIN; \
+                     SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+                     WHERE usename = 'connect_kit'"
+                } else {
+                    "ALTER ROLE connect_kit LOGIN"
+                })
+            })),
+            slow_source: Some(Box::new(move |on| {
+                let mut held = lock.lock().unwrap();
+                if on {
+                    *held = Some(TableLock::take());
+                } else if let Some(l) = held.take() {
+                    l.release();
+                }
+            })),
+            // The connector's schema fingerprint comes from its catalog, so
+            // a change in the database alone is not a schema change to it.
+            drift_schema: None,
+        },
+    };
+    let report = connect_conformance::run(&subject).await;
+    println!("{report}");
+    report.assert_conforms(&["fault.schema_drift"]);
+}
