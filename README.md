@@ -134,6 +134,14 @@ account may `SELECT`. **Use a read-only account**, and expose views, not base
 tables. Plaintext connections are accepted only to loopback addresses; any
 other host requires TLS.
 
+An endpoint's `ca_pem` works differently per driver. PostgreSQL trusts only
+that CA. SQL Server and Oracle trust it **as well as** public CAs (the
+operating system's for SQL Server, the client's built-in list for Oracle),
+because their clients cannot leave those out: a server whose host name has a
+certificate from a public CA is accepted even if that CA is not `ca_pem`. Give
+such a server that uses a private CA a host name no public CA will certify,
+such as an internal-only name. The host name is always checked.
+
 ## Using the crates
 
 `connect-api` and `connect-demo` use fixed demo implementations of

@@ -1,0 +1,44 @@
+# Dependency policy, checked in CI with `cargo deny --all-features check`.
+# The drivers are optional features, so the check always covers all of them.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory fails the build, including unmaintained and yanked
+# crates. An exception needs an entry in `ignore` with the advisory id and
+# a reason.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+version = 2
+# Only licences that can ship inside an Apache-2.0 project without extra
+# conditions on our users. Where a crate offers a choice, one of these is enough.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "ISC",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    # webpki-roots: the Mozilla root certificate list.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Our own crates are checked like everyone else's.
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

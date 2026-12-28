@@ -14,12 +14,12 @@ async-trait = "0.1"
 thiserror = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
 axum = "0.7"
-connect-contracts = { path = "crates/connect-contracts" }
-connect-sdk = { path = "crates/connect-sdk" }
-connect-policy = { path = "crates/connect-policy" }
-connect-adapter-mock = { path = "crates/connect-adapter-mock" }
-connect-adapter-sql = { path = "crates/connect-adapter-sql" }
-connect-driver-postgres = { path = "crates/connect-driver-postgres" }
-connect-driver-sqlserver = { path = "crates/connect-driver-sqlserver" }
-connect-driver-oracle = { path = "crates/connect-driver-oracle" }
-connect-runtime = { path = "crates/connect-runtime" }
+connect-contracts = { version = "0.1.0", path = "crates/connect-contracts" }
+connect-sdk = { version = "0.1.0", path = "crates/connect-sdk" }
+connect-policy = { version = "0.1.0", path = "crates/connect-policy" }
+connect-adapter-mock = { version = "0.1.0", path = "crates/connect-adapter-mock" }
+connect-adapter-sql = { version = "0.1.0", path = "crates/connect-adapter-sql" }
+connect-driver-postgres = { version = "0.1.0", path = "crates/connect-driver-postgres" }
+connect-driver-sqlserver = { version = "0.1.0", path = "crates/connect-driver-sqlserver" }
+connect-driver-oracle = { version = "0.1.0", path = "crates/connect-driver-oracle" }
+connect-runtime = { version = "0.1.0", path = "crates/connect-runtime" }

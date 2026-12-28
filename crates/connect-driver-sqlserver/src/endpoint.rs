@@ -30,9 +30,12 @@ pub struct MsEndpoint {
     pub user: String,
     #[serde(default)]
     pub tls: TlsMode,
-    /// PEM of the single CA certificate to trust *instead of* the operating
-    /// system's store (public certificate only, never a key). The TDS client
-    /// accepts exactly one certificate.
+    /// PEM of one CA certificate to trust *in addition to* the operating
+    /// system's store (public certificate only, never a key). Unlike the
+    /// PostgreSQL driver this does not pin the server to that CA: the TDS
+    /// client cannot leave the system's CAs out, so a public CA that issued a
+    /// certificate for the same host name is accepted too. The host name is
+    /// always checked.
     #[serde(default)]
     pub ca_pem: Option<String>,
     /// Optional `QUERY_GOVERNOR_COST_LIMIT` for every statement. SQL Server

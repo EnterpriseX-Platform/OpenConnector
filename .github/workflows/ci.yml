@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so a newly published advisory shows up without a push.
+  schedule:
+    - cron: "17 3 * * 1"
 
 permissions:
   contents: read
@@ -30,6 +33,16 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (all drivers in the demo)
         run: cargo clippy -p connect-api --all-targets --locked --features postgres,sqlserver,oracle -- -D warnings
+
+  # Vulnerabilities, licences, crate sources and banned crates, for every
+  # driver feature. The policy is in deny.toml.
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
 
   test:
     runs-on: ubuntu-latest

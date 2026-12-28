@@ -21,8 +21,9 @@
 //!   start. `LOCK_TIMEOUT` bounds time spent waiting on locks.
 //! * **Encrypted by default:** `tls` is `require` (the whole connection, not
 //!   only the login) unless the host is loopback. The certificate chain and
-//!   host name are verified, against `ca_pem` if given, else the operating
-//!   system's roots.
+//!   host name are verified against the operating system's roots, plus
+//!   `ca_pem` if given. `ca_pem` adds a CA; it does not replace the system's
+//!   (see `Endpoint::ca_pem`).
 //! * **Bound parameters only.** Integers and booleans bind natively; decimals,
 //!   dates and timestamps bind as `nvarchar` and are converted by the
 //!   statement with explicit styles (see `Dialect::bind_marker`), so session
