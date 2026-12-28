@@ -60,17 +60,24 @@ fn driver_for(name: &str) -> Result<Arc<dyn SqlDriver>, String> {
     }
 }
 
-pub fn load(path: &str, password: String) -> Result<SqlSource, String> {
+/// `reuse`: keep idle connections for the next request (the default; set
+/// `CONNECT_DEMO_SQL_POOL=off` to log in on every request, e.g. to compare).
+pub fn load(path: &str, password: String, reuse: bool) -> Result<SqlSource, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let demo: DemoSql = serde_json::from_str(&text)
         .map_err(|e| format!("{path} is not a valid demo config: {e}"))?;
     let driver = driver_for(&demo.driver)?;
     let catalog = SqlCatalog::from_json(&demo.catalog.to_string())
         .map_err(|e| format!("catalog rejected: {}", e.code))?;
-    let connector = SqlConnector::new(catalog, driver)
-        .map_err(|e| format!("catalog rejected: {}", e.code))?
-        .with_pool(PoolConfig::default())
-        .map_err(|e| format!("cannot set up connection reuse: {}", e.code))?;
+    let connector =
+        SqlConnector::new(catalog, driver).map_err(|e| format!("catalog rejected: {}", e.code))?;
+    let connector = if reuse {
+        connector
+            .with_pool(PoolConfig::default())
+            .map_err(|e| format!("cannot set up connection reuse: {}", e.code))?
+    } else {
+        connector
+    };
     let capability = connector
         .manifest()
         .capabilities
@@ -108,12 +115,12 @@ mod tests {
 
     #[test]
     fn a_missing_file_an_unknown_driver_and_unknown_keys_are_refused() {
-        assert!(load("/no/such/file.json", "x".into()).is_err());
+        assert!(load("/no/such/file.json", "x".into(), true).is_err());
         let unknown = write(
             "unknown",
             r#"{"driver":"mysql","catalog":{},"endpoint":{}}"#,
         );
-        assert!(load(&unknown, "x".into())
+        assert!(load(&unknown, "x".into(), true)
             .err()
             .unwrap()
             .contains("must be"));
@@ -121,7 +128,7 @@ mod tests {
             "extra",
             r#"{"driver":"postgres","catalog":{},"endpoint":{},"password":"inline"}"#,
         );
-        assert!(load(&extra, "x".into()).is_err());
+        assert!(load(&extra, "x".into(), true).is_err());
         for p in [unknown, extra] {
             let _ = std::fs::remove_file(p);
         }
@@ -135,7 +142,7 @@ mod tests {
                 "oracle",
                 r#"{"driver":"oracle","catalog":{},"endpoint":{}}"#,
             );
-            let e = load(&p, "x".into()).err().unwrap();
+            let e = load(&p, "x".into(), true).err().unwrap();
             assert!(e.contains("--features oracle"), "{e}");
             let _ = std::fs::remove_file(p);
         }
@@ -149,7 +156,7 @@ mod tests {
                 "badcat",
                 r#"{"driver":"postgres","catalog":{},"endpoint":{}}"#,
             );
-            assert!(load(&p, "x".into())
+            assert!(load(&p, "x".into(), true)
                 .err()
                 .unwrap()
                 .contains("catalog rejected"));

@@ -14,7 +14,7 @@ use connect_sdk::{
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// What to do when the audit sink fails.
@@ -109,6 +109,9 @@ struct Trail {
     policy_version: Option<u64>,
     rows: u32,
     bytes: u64,
+    /// Time spent inside the connector (connect, calls and close), so
+    /// Connect's own share of a request can be measured.
+    source: Duration,
 }
 
 struct Resolved {
@@ -370,6 +373,7 @@ impl Runtime {
         ctl: &CallControl,
         deadline_ms: u32,
         quotas: Quotas,
+        trail: &mut Trail,
     ) -> Result<(ExecutionContext, Box<dyn Session>), Fail> {
         let ctx = ExecutionContext {
             tenant: p.tenant.clone(),
@@ -386,14 +390,16 @@ impl Runtime {
             .resolve(&p.tenant, &resolved.record.config.secret_ref)
             .await
             .map_err(Fail::error)?;
+        let t = Instant::now();
         let session = ctx
             .guard(
                 resolved
                     .connector
                     .connect(&ctx, &resolved.record.config, secret),
             )
-            .await
-            .map_err(|e| Fail::error(sanitize(e)))?;
+            .await;
+        trail.source += t.elapsed();
+        let session = session.map_err(|e| Fail::error(sanitize(e)))?;
         Ok((ctx, session))
     }
 
@@ -418,6 +424,7 @@ impl Runtime {
                 code: f.code.clone(),
             },
         };
+        let took = started.elapsed();
         let event = AuditEvent {
             timestamp: self.clock.now_unix(),
             operation: op,
@@ -431,7 +438,9 @@ impl Runtime {
             grant_revision: trail.grant_revision,
             policy_version: trail.policy_version,
             outcome,
-            duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            duration_ms: millis(took),
+            duration_us: micros(took),
+            source_us: micros(trail.source),
             rows: trail.rows,
             response_bytes: trail.bytes,
         };
@@ -504,13 +513,16 @@ impl Runtime {
                 ctl,
                 adm.allowed.deadline_ms,
                 quotas,
+                trail,
             )
             .await?;
 
         // The runtime enforces the deadline itself; it never relies on the
         // adapter to be well behaved.
+        let t = Instant::now();
         let read = ctx.guard(session.read(&ctx, &adm.cap, &query)).await;
         session.close().await;
+        trail.source += t.elapsed();
         let page = read.map_err(|e| Fail::error(sanitize(e)))?;
 
         // Verify against what was actually authorized (clamped limit, caller's projection).
@@ -611,10 +623,19 @@ impl Runtime {
         trail.policy_version = Some(r.snapshot.version);
         let granted = self.granted(&p, &r, &req.connection_id)?;
         let (ctx, session) = self
-            .open(&p, &r, ctl, limits::SOURCE_DEADLINE_MS, Quotas::default())
+            .open(
+                &p,
+                &r,
+                ctl,
+                limits::SOURCE_DEADLINE_MS,
+                Quotas::default(),
+                trail,
+            )
             .await?;
+        let t = Instant::now();
         let resp = ctx.guard(session.discover(&ctx, req)).await;
         session.close().await;
+        trail.source += t.elapsed();
         let mut resp = resp.map_err(|e| Fail::error(sanitize(e)))?;
         // Only what the caller is granted; entities with nothing left vanish.
         for e in &mut resp.entities {
@@ -668,10 +689,19 @@ impl Runtime {
             return Err(Fail::error(ConnectError::not_found()));
         }
         let (ctx, session) = self
-            .open(&p, &r, ctl, limits::SOURCE_DEADLINE_MS, Quotas::default())
+            .open(
+                &p,
+                &r,
+                ctl,
+                limits::SOURCE_DEADLINE_MS,
+                Quotas::default(),
+                trail,
+            )
             .await?;
+        let t = Instant::now();
         let schema = ctx.guard(session.describe(&ctx, req)).await;
         session.close().await;
+        trail.source += t.elapsed();
         let schema = schema.map_err(|e| Fail::error(sanitize(e)))?;
         authorize_describe(
             &self.policy_context(&r),
@@ -711,10 +741,27 @@ impl Runtime {
         // Status is only for callers who can use the connection at all.
         self.granted(&p, &r, connection)?;
         let (ctx, session) = self
-            .open(&p, &r, ctl, limits::SOURCE_DEADLINE_MS, Quotas::default())
+            .open(
+                &p,
+                &r,
+                ctl,
+                limits::SOURCE_DEADLINE_MS,
+                Quotas::default(),
+                trail,
+            )
             .await?;
+        let t = Instant::now();
         let report = ctx.guard(session.health(&ctx)).await;
         session.close().await;
+        trail.source += t.elapsed();
         report.map_err(|e| Fail::error(sanitize(e)))
     }
+}
+
+fn millis(d: Duration) -> u64 {
+    d.as_millis().min(u64::MAX as u128) as u64
+}
+
+fn micros(d: Duration) -> u64 {
+    d.as_micros().min(u64::MAX as u128) as u64
 }

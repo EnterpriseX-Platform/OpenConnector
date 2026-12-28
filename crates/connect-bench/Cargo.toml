@@ -1,0 +1,16 @@
+[package]
+name = "connect-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Load generator for the Connect HTTP API: measures Connect-added read latency under concurrency."
+publish = false
+
+[dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+http-body-util = "0.1"
+bytes = "1"

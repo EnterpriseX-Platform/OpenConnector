@@ -40,6 +40,7 @@ page. It never takes SQL, URLs or free-form commands from a client.
 | `connect-driver-postgres` | PostgreSQL driver. |
 | `connect-driver-sqlserver` | SQL Server driver. |
 | `connect-driver-oracle` | Oracle driver (pure Rust). |
+| `connect-bench` | Load generator: Connect-added read latency under concurrency. |
 
 ## Build and test
 
@@ -162,6 +163,14 @@ succeeded, and only after its session is checked. By default it is closed after
 can keep reading for up to 5 minutes. Only the PostgreSQL driver
 supports this so far; the SQL Server and Oracle drivers open a connection per
 request.
+
+## Benchmarks
+
+`connect-bench` drives concurrent reads against a running server and, from
+its audit log, separates Connect's own time from the source's. Every audit
+event records `duration_us` and `source_us` for that. How to run it, and the
+first (non-reference) results, are in
+[crates/connect-bench/README.md](crates/connect-bench/README.md).
 
 ## Security
 

@@ -45,6 +45,13 @@ pub struct AuditEvent {
     pub policy_version: Option<u64>,
     pub outcome: Outcome,
     pub duration_ms: u64,
+    /// The same, in microseconds.
+    #[serde(default)]
+    pub duration_us: u64,
+    /// Part of `duration_us` spent inside the connector: opening the source
+    /// session, the source calls and closing it. The rest is Connect's own.
+    #[serde(default)]
+    pub source_us: u64,
     pub rows: u32,
     pub response_bytes: u64,
 }

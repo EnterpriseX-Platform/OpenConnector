@@ -593,6 +593,19 @@ async fn slow_source_hits_the_deadline_and_the_caller_can_shorten_it() {
 }
 
 #[tokio::test]
+async fn audit_separates_source_time_from_connects_own() {
+    let r = rig(Opts::default());
+    r.faults.update(|f| f.latency_ms = 30);
+    read(&r, spec_req()).await.unwrap();
+    let e = &r.audit.events()[0];
+    // The mock sleeps 30 ms in the read; nothing outside it does.
+    assert!(e.source_us >= 30_000, "source_us {}", e.source_us);
+    assert!(e.duration_us >= e.source_us);
+    assert!(e.duration_us - e.source_us < 25_000, "{e:?}");
+    assert_eq!(e.duration_ms, e.duration_us / 1000);
+}
+
+#[tokio::test]
 async fn grant_deadline_wins_over_a_longer_request() {
     let mut g = grant("avalant", "user-1");
     g.quotas.max_deadline_ms = 60;

@@ -29,12 +29,37 @@ fn fail(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+/// The mock ERP, with `CONNECT_DEMO_MOCK_LATENCY_MS` of simulated source time
+/// per call (0 to 10000; default 0), for load tests.
+fn mock_erp() -> Arc<dyn connect_sdk::Connector> {
+    let erp = MockErp::new();
+    if let Ok(v) = std::env::var("CONNECT_DEMO_MOCK_LATENCY_MS") {
+        let ms = v
+            .parse()
+            .ok()
+            .filter(|n| *n <= 10_000)
+            .unwrap_or_else(|| fail("CONNECT_DEMO_MOCK_LATENCY_MS must be 0 to 10000"));
+        erp.faults().update(|f| f.latency_ms = ms);
+    }
+    Arc::new(erp)
+}
+
 #[tokio::main]
 async fn main() {
     let port: u16 = std::env::var("CONNECT_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(8080);
+    // Concurrent source calls per connection; more get `rate_limited`.
+    // Raised only for load tests (see connect-bench).
+    let mut config = connect_runtime::RuntimeConfig::default();
+    if let Ok(v) = std::env::var("CONNECT_MAX_IN_FLIGHT") {
+        config.max_in_flight_per_connection = v
+            .parse()
+            .ok()
+            .filter(|n| (1..=10_000).contains(n))
+            .unwrap_or_else(|| fail("CONNECT_MAX_IN_FLIGHT must be 1 to 10000"));
+    }
     let clock = Arc::new(SystemClock);
     let tenant = TenantId::new("demo").expect("valid tenant");
     let subject = SubjectId::new("demo-user").expect("valid subject");
@@ -43,7 +68,12 @@ async fn main() {
     let sql = std::env::var("CONNECT_DEMO_SQL").ok().map(|path| {
         let password = std::env::var("CONNECT_DEMO_SQL_PASSWORD")
             .unwrap_or_else(|_| fail("set CONNECT_DEMO_SQL_PASSWORD (the database password)"));
-        sql_demo::load(&path, password).unwrap_or_else(|e| fail(&e))
+        let reuse = match std::env::var("CONNECT_DEMO_SQL_POOL").as_deref() {
+            Err(_) | Ok("on") => true,
+            Ok("off") => false,
+            Ok(_) => fail("CONNECT_DEMO_SQL_POOL must be on or off"),
+        };
+        sql_demo::load(&path, password, reuse).unwrap_or_else(|e| fail(&e))
     });
     let (connection, capability, version, scope, fields, connector, record, secrets) = match sql {
         Some(s) => {
@@ -74,7 +104,7 @@ async fn main() {
                 "payment_status",
                 "due_date",
             ]),
-            Arc::new(MockErp::new()) as Arc<dyn connect_sdk::Connector>,
+            mock_erp(),
             ConnectionRecord {
                 config: MockErp::demo_config("erp-finance"),
                 state: ConnectionState::Active,
@@ -121,6 +151,7 @@ async fn main() {
         .clock(clock)
         .cursor_signer(connect_runtime::CursorSigner::ephemeral().expect("system randomness"))
         .connector(connector)
+        .config(config)
         .build()
         .expect("demo runtime is complete");
 
@@ -129,7 +160,10 @@ async fn main() {
         .await
         .expect("bind loopback port");
     eprintln!("connect-demo listening on http://{addr} (demo key; loopback only)");
+    // Responses are small: send them at once instead of letting Nagle's
+    // algorithm hold them for an acknowledgement.
     axum::serve(listener, connect_api::router(Arc::new(runtime)))
+        .tcp_nodelay(true)
         .await
         .expect("server");
 }
